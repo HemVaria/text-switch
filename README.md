@@ -27,6 +27,35 @@ TextSwitch is a lightweight Windows desktop app that combines a **text expander*
 
 ---
 
+## 📸 Demo — Web Studio
+
+A browser playground (`index.html`) mirrors the desktop app's `@command` behavior for quick testing without a build. Open it directly in any browser — no server required.
+
+**Live Studio** — type text ending in `@fix`, `@polite`, `@typi`, etc. and watch it transform in place, with a real-time grammar/tone inspector alongside.
+
+![Live Studio](assets/screenshots/01-live-studio.png)
+![Live Studio after an @fix transformation](assets/screenshots/02-live-studio-transform.png)
+
+**Grammarly Inspector** — paste a longer draft for a full proofread pass.
+
+![Grammarly Inspector](assets/screenshots/03-grammarly-inspector.png)
+
+**Command Library** — every built-in `@command`, plus your own custom ones.
+
+![Command Library](assets/screenshots/04-command-library.png)
+![Create Custom Command modal](assets/screenshots/08-custom-command-modal.png)
+
+**History** and **Settings** — review past transformations, or set your Gemini API key and model.
+
+![Transformation History](assets/screenshots/05-history.png)
+![Gemini API & Settings](assets/screenshots/06-settings.png)
+
+**Desktop App Guide** — how to run the same `@commands` system-wide on Windows.
+
+![Windows Desktop App guide](assets/screenshots/07-desktop-guide.png)
+
+---
+
 ## ✨ Features
 
 ### Core Text Expander
