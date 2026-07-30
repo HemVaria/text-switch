@@ -40,7 +40,12 @@ fn clipboard_with_text(text: &str) -> Option<(Clipboard, Option<String>)> {
 ///
 /// Best-effort: clipboard failures never panic; the clipboard is always
 /// restored if it was successfully read.
-pub fn expand(trigger_len: usize, text: &str, paste_modifier: Key) {
+pub fn expand(
+    trigger_len: usize,
+    text: &str,
+    paste_modifier: Key,
+    cursor_backtrack: usize,
+) {
     let Some((mut clipboard, saved)) = clipboard_with_text(text) else {
         return;
     };
@@ -55,6 +60,13 @@ pub fn expand(trigger_len: usize, text: &str, paste_modifier: Key) {
     tap(Key::KeyV);
     send(&EventType::KeyRelease(paste_modifier));
     thread::sleep(CLIPBOARD_DELAY);
+
+    // `{cursor}` is represented by moving the caret back through the text
+    // that followed it. This works in normal editable controls without a
+    // special per-application integration.
+    for _ in 0..cursor_backtrack {
+        tap(Key::LeftArrow);
+    }
 
     if let Some(prev) = saved {
         let _ = clipboard.set_text(prev);

@@ -10,7 +10,7 @@ use eframe::egui;
 use notify::{RecursiveMode, Watcher};
 
 use textswitch::{
-    config, config_path,
+    activity, config, config_path,
     editor::{app_icon_data, EditorApp},
     ensure_and_read_config, hook, single_instance,
 };
@@ -35,11 +35,13 @@ fn main() {
     let initial_text = ensure_and_read_config();
     let initial = config::parse_config(&initial_text).unwrap_or_default();
     let shared = Arc::new(Mutex::new(initial));
+    let activity = Arc::new(Mutex::new(activity::Activity::default()));
 
     // 2. Start the keyboard hook (the expansion engine) on its own thread.
     {
         let cfg = shared.clone();
-        thread::spawn(move || hook::run(cfg));
+        let hook_activity = activity.clone();
+        thread::spawn(move || hook::run(cfg, hook_activity));
     }
 
     // 3. Watch the config file so external edits also hot-reload the engine.
@@ -82,6 +84,7 @@ fn main() {
     };
 
     let app_shared = shared.clone();
+    let app_activity = activity.clone();
     let result = eframe::run_native(
         "textswitch",
         options,
@@ -90,6 +93,7 @@ fn main() {
             Ok(Box::new(EditorApp::new(
                 cc,
                 app_shared,
+                app_activity,
                 config_path(),
                 &initial_text,
             )))

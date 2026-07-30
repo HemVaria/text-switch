@@ -13,6 +13,7 @@ notify = "6"
 tray-icon = "0.19"
 dirs = "5"
 eframe = { version = "0.34.3", default-features = false, features = ["glow", "default_fonts"] }
+reqwest = { version = "0.12", features = ["json", "blocking"] }
 
 [profile.release]
 opt-level = "z"

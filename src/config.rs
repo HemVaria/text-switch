@@ -134,12 +134,15 @@ impl Theme {
     }
 }
 
-/// Engine configuration: trigger word -> replacement text, plus user settings.
+/// Engine configuration: trigger word -> replacement text, plus user settings and AI options.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Config {
     pub map: HashMap<String, String>,
     pub activation: ActivationKey,
     pub theme: Theme,
+    pub gemini_api_key: String,
+    pub model: String,
+    pub custom_commands: HashMap<String, String>,
 }
 
 /// An ordered trigger/replacement pair, exactly as it appears in the file.
@@ -151,6 +154,13 @@ pub struct MatchEntry {
     pub replace: String,
 }
 
+/// A custom AI prompt command (e.g. `@pro`, `@linkedin`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommandEntry {
+    pub trigger: String,
+    pub prompt: String,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct RawConfig {
     // Scalar keys must precede the `[[match]]` tables for valid TOML; serde
@@ -159,20 +169,28 @@ struct RawConfig {
     activation: Option<String>,
     #[serde(default)]
     theme: Option<String>,
+    #[serde(default)]
+    gemini_api_key: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
     #[serde(default, rename = "match")]
     matches: Vec<MatchEntry>,
+    #[serde(default, rename = "command")]
+    commands: Vec<CommandEntry>,
 }
 
-/// Everything the editor loads from the triggers file: settings + ordered entries.
+/// Everything the editor loads from the triggers file: settings + ordered entries + custom AI commands.
 #[derive(Debug, Default)]
 pub struct FileData {
     pub activation: ActivationKey,
     pub theme: Theme,
+    pub gemini_api_key: String,
+    pub model: String,
     pub entries: Vec<MatchEntry>,
+    pub commands: Vec<CommandEntry>,
 }
 
-/// Parse TOML text into settings plus an ordered list of entries (file order
-/// preserved). Returns Err(message) if the text is not valid TOML.
+/// Parse TOML text into settings plus ordered lists of entries.
 pub fn parse_file(text: &str) -> Result<FileData, String> {
     let raw: RawConfig = toml::from_str(text).map_err(|e| e.to_string())?;
     Ok(FileData {
@@ -182,7 +200,10 @@ pub fn parse_file(text: &str) -> Result<FileData, String> {
             .map(ActivationKey::from_id)
             .unwrap_or_default(),
         theme: raw.theme.as_deref().map(Theme::from_id).unwrap_or_default(),
+        gemini_api_key: raw.gemini_api_key.unwrap_or_default(),
+        model: raw.model.unwrap_or_else(|| "gemini-1.5-flash".to_string()),
         entries: raw.matches,
+        commands: raw.commands,
     })
 }
 
@@ -191,10 +212,8 @@ pub fn parse_entries(text: &str) -> Result<Vec<MatchEntry>, String> {
     Ok(parse_file(text)?.entries)
 }
 
-/// Build the engine `Config` from ordered entries.
-/// - Empty / whitespace-only triggers are skipped.
-/// - On duplicate triggers, the last definition wins.
-pub fn entries_to_config(entries: &[MatchEntry]) -> Config {
+/// Build the engine `Config` from ordered entries and commands.
+pub fn entries_to_config(entries: &[MatchEntry], commands: &[CommandEntry]) -> Config {
     let mut map = HashMap::new();
     for e in entries {
         let trigger = e.trigger.trim().to_string();
@@ -203,18 +222,45 @@ pub fn entries_to_config(entries: &[MatchEntry]) -> Config {
         }
         map.insert(trigger, e.replace.clone());
     }
+
+    let mut custom_commands = HashMap::new();
+    for c in commands {
+        let trigger = c.trigger.trim().to_lowercase();
+        if trigger.is_empty() {
+            continue;
+        }
+        let key = if trigger.starts_with('@') {
+            trigger
+        } else {
+            format!("@{trigger}")
+        };
+        custom_commands.insert(key, c.prompt.clone());
+    }
+
     Config {
         map,
+        custom_commands,
+        model: "gemini-1.5-flash".to_string(),
         ..Default::default()
     }
 }
 
 /// Serialize the settings + ordered entries back to TOML text for disk.
-pub fn entries_to_toml(activation: &ActivationKey, theme: Theme, entries: &[MatchEntry]) -> String {
+pub fn entries_to_toml(
+    activation: &ActivationKey,
+    theme: Theme,
+    gemini_api_key: &str,
+    model: &str,
+    entries: &[MatchEntry],
+    commands: &[CommandEntry],
+) -> String {
     let raw = RawConfig {
         activation: Some(activation.id()),
         theme: Some(theme.id().to_string()),
+        gemini_api_key: if gemini_api_key.is_empty() { None } else { Some(gemini_api_key.to_string()) },
+        model: if model.is_empty() { None } else { Some(model.to_string()) },
         matches: entries.to_vec(),
+        commands: commands.to_vec(),
     };
     toml::to_string_pretty(&raw).unwrap_or_default()
 }
@@ -222,9 +268,13 @@ pub fn entries_to_toml(activation: &ActivationKey, theme: Theme, entries: &[Matc
 /// Parse the TOML text of a triggers file straight into an engine `Config`.
 pub fn parse_config(text: &str) -> Result<Config, String> {
     let fd = parse_file(text)?;
-    let mut cfg = entries_to_config(&fd.entries);
+    let mut cfg = entries_to_config(&fd.entries, &fd.commands);
     cfg.activation = fd.activation;
     cfg.theme = fd.theme;
+    cfg.gemini_api_key = fd.gemini_api_key;
+    if !fd.model.is_empty() {
+        cfg.model = fd.model;
+    }
     Ok(cfg)
 }
 
@@ -324,14 +374,14 @@ mod tests {
             entry("cli", "single line"),
             entry("fixbug", "line one\nline two\nline three"),
         ];
-        let text = entries_to_toml(&ActivationKey::default(), Theme::default(), &original);
+        let text = entries_to_toml(&ActivationKey::default(), Theme::default(), "", "gemini-1.5-flash", &original, &[]);
         let parsed = parse_entries(&text).unwrap();
         assert_eq!(parsed, original);
     }
 
     #[test]
     fn settings_round_trip_through_toml() {
-        let text = entries_to_toml(&ActivationKey::F9, Theme::Light, &[entry("cli", "x")]);
+        let text = entries_to_toml(&ActivationKey::F9, Theme::Light, "", "gemini-1.5-flash", &[entry("cli", "x")], &[]);
         let fd = parse_file(&text).unwrap();
         assert_eq!(fd.activation, ActivationKey::F9);
         assert_eq!(fd.theme, Theme::Light);
@@ -341,7 +391,7 @@ mod tests {
     #[test]
     fn custom_activation_key_round_trips_through_toml() {
         let custom = ActivationKey::Custom("F10".to_string());
-        let text = entries_to_toml(&custom, Theme::Dark, &[entry("cli", "x")]);
+        let text = entries_to_toml(&custom, Theme::Dark, "", "gemini-1.5-flash", &[entry("cli", "x")], &[]);
         let fd = parse_file(&text).unwrap();
         assert_eq!(fd.activation, custom);
     }
@@ -391,7 +441,7 @@ mod tests {
             entry("a", "second"),
             entry("  ", "skip"),
         ];
-        let cfg = entries_to_config(&entries);
+        let cfg = entries_to_config(&entries, &[]);
         assert_eq!(cfg.map.len(), 1);
         assert_eq!(cfg.map.get("a"), Some(&"second".to_string()));
     }

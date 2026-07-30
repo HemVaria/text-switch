@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Typi AI & Grammarly - Windows Desktop Studio</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon"><i class="fa-solid fa-wand-magic-sparkles"></i></div>
+                <div class="brand-text">
+                    <h1>Typi AI</h1>
+                    <span class="badge">Desktop Studio</span>
+                </div>
+            </div>
+
+            <nav class="nav-menu">
+                <button class="nav-item active" data-tab="studio">
+                    <i class="fa-solid fa-pen-nib"></i>
+                    <span>Live Studio</span>
+                </button>
+                <button class="nav-item" data-tab="grammarly">
+                    <i class="fa-solid fa-spell-check"></i>
+                    <span>Grammarly Inspector</span>
+                </button>
+                <button class="nav-item" data-tab="commands">
+                    <i class="fa-solid fa-bolt"></i>
+                    <span>Command Library</span>
+                </button>
+                <button class="nav-item" data-tab="history">
+                    <i class="fa-solid fa-clock-rotate-left"></i>
+                    <span>History & Logs</span>
+                </button>
+                <button class="nav-item" data-tab="settings">
+                    <i class="fa-solid fa-gear"></i>
+                    <span>Gemini API & Settings</span>
+                </button>
+                <button class="nav-item highlight" data-tab="desktop">
+                    <i class="fa-desktop fa-solid"></i>
+                    <span>Windows Desktop App</span>
+                </button>
+            </nav>
+
+            <div class="api-status-widget" id="api-status-widget">
+                <div class="status-indicator warning" id="status-dot"></div>
+                <div class="status-info">
+                    <span class="status-title" id="status-text">Gemini Free API</span>
+                    <span class="status-sub" id="status-sub">Checking API Key...</span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Content Area -->
+        <main class="main-content">
+            <!-- Header Bar -->
+            <header class="top-header">
+                <div class="header-title">
+                    <h2 id="page-title">Live Typi AI Studio</h2>
+                    <p id="page-subtitle">Type text with `@command` triggers (e.g. `@fix`, `@pro`, `@typi`) to automatically transform text using Gemini AI.</p>
+                </div>
+                <div class="header-actions">
+                    <div class="quick-stat">
+                        <i class="fa-solid fa-fire text-amber"></i>
+                        <span><strong id="transform-count">0</strong> Transformations</span>
+                    </div>
+                    <button class="btn btn-outline" id="btn-quick-key">
+                        <i class="fa-solid fa-key"></i> Gemini API Key
+                    </button>
+                </div>
+            </header>
+
+            <!-- TAB 1: LIVE STUDIO -->
+            <section class="tab-pane active" id="pane-studio">
+                <div class="studio-grid">
+                    <!-- Text Editor Field -->
+                    <div class="card editor-card">
+                        <div class="card-header">
+                            <div class="editor-tabs">
+                                <button class="app-tab active" data-app="generic"><i class="fa-regular fa-file-lines"></i> Standard Text</button>
+                                <button class="app-tab" data-app="whatsapp"><i class="fa-brands fa-whatsapp"></i> WhatsApp</button>
+                                <button class="app-tab" data-app="gmail"><i class="fa-regular fa-envelope"></i> Gmail</button>
+                                <button class="app-tab" data-app="slack"><i class="fa-brands fa-slack"></i> Slack</button>
+                            </div>
+                            <div class="editor-actions">
+                                <span class="badge-pulse" id="typing-badge"><i class="fa-solid fa-eye"></i> Auto-Detecting @</span>
+                                <button class="btn-icon" id="btn-clear-editor" title="Clear Text"><i class="fa-solid fa-trash-can"></i></button>
+                            </div>
+                        </div>
+
+                        <div class="editor-body">
+                            <div class="editor-container">
+                                <textarea id="main-editor" placeholder="Type normally and append a command like @fix, @improve, @polite, @pro, @rephrase, @summ...&#10;&#10;Examples:&#10;• i has completed the task @fix&#10;• Write leave letter to manager for 2 days @typi&#10;• my draft @pro"></textarea>
+                                
+                                <!-- Floating Grammarly & Command Suggestion Tooltip -->
+                                <div class="floating-tooltip hidden" id="floating-tooltip">
+                                    <div class="tooltip-header">
+                                        <span class="tooltip-tag" id="tooltip-tag"><i class="fa-solid fa-wand-magic-sparkles"></i> Command Detected</span>
+                                        <span class="tooltip-command" id="tooltip-command">@fix</span>
+                                    </div>
+                                    <div class="tooltip-body" id="tooltip-preview">
+                                        Processing text transformation...
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="editor-footer">
+                            <div class="quick-tags">
+                                <span class="tag-title">Try Shortcuts:</span>
+                                <button class="chip-btn" data-sample="i has completed the task @fix">@fix (Grammar)</button>
+                                <button class="chip-btn" data-sample="Write leave letter to manager for 2 days @typi">@typi (Email)</button>
+                                <button class="chip-btn" data-sample="we need to fix this asap cause customers are angry @polite">@polite (Tone)</button>
+                                <button class="chip-btn" data-sample="My project status report @pro">@pro (Custom)</button>
+                                <button class="chip-btn" data-sample="Explain quantum computing in simple terms @bullet">@bullet (Format)</button>
+                            </div>
+                            <button class="btn btn-primary" id="btn-trigger-ai">
+                                <i class="fa-solid fa-bolt"></i> Transform Text
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Right Panel: Real-time Grammarly & Tone Card -->
+                    <div class="card sidebar-card">
+                        <div class="card-header">
+                            <h3><i class="fa-solid fa-spell-check text-indigo"></i> Real-time Inspector</h3>
+                            <span class="score-badge good" id="overall-score">98 Score</span>
+                        </div>
+                        <div class="card-body">
+                            <!-- Grammarly Suggestions List -->
+                            <div class="grammarly-box">
+                                <h4>Grammar & Typo Alerts</h4>
+                                <div class="suggestions-list" id="suggestions-list">
+                                    <div class="empty-suggestions">
+                                        <i class="fa-solid fa-circle-check text-emerald"></i>
+                                        <p>No grammar or spelling errors detected in current text.</p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Tone Analysis -->
+                            <div class="tone-box">
+                                <h4>Detected Tone</h4>
+                                <div class="tone-meters">
+                                    <div class="meter-group">
+                                        <span class="meter-label">Formality</span>
+                                        <div class="meter-bar"><div class="meter-fill" id="meter-formality" style="width: 70%;"></div></div>
+                                    </div>
+                                    <div class="meter-group">
+                                        <span class="meter-label">Clarity</span>
+                                        <div class="meter-bar"><div class="meter-fill bg-emerald" id="meter-clarity" style="width: 90%;"></div></div>
+                                    </div>
+                                    <div class="meter-group">
+                                        <span class="meter-label">Confidence</span>
+                                        <div class="meter-bar"><div class="meter-fill bg-amber" id="meter-confidence" style="width: 85%;"></div></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 2: GRAMMARLY INSPECTOR -->
+            <section class="tab-pane hidden" id="pane-grammarly">
+                <div class="card">
+                    <div class="card-header">
+                        <h3><i class="fa-solid fa-spell-check"></i> Advanced Grammarly Checker</h3>
+                        <p>Paste any article, email, or draft for instant AI proofreading powered by Gemini API.</p>
+                    </div>
+                    <div class="card-body">
+                        <div class="proofread-grid">
+                            <div class="proofread-input">
+                                <textarea id="grammarly-input" placeholder="Paste your text here to check spelling, grammar, tone, and conciseness..."></textarea>
+                                <div class="input-actions">
+                                    <button class="btn btn-primary" id="btn-run-grammarly"><i class="fa-solid fa-magnifying-glass font-bold"></i> Deep Proofread</button>
+                                </div>
+                            </div>
+                            <div class="proofread-output">
+                                <h4>Corrected Output & Improvements</h4>
+                                <div class="corrected-box" id="grammarly-result">
+                                    <p class="placeholder-text">Click "Deep Proofread" to see Gemini's enhanced text with grammar fixes and explanations.</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 3: COMMAND LIBRARY -->
+            <section class="tab-pane hidden" id="pane-commands">
+                <div class="commands-header">
+                    <div>
+                        <h3>Command Library (`@shortcuts`)</h3>
+                        <p>Default commands and custom prompt shortcuts. Create commands like `@pro`, `@linkedin`, `@tweet`.</p>
+                    </div>
+                    <button class="btn btn-primary" id="btn-add-custom-cmd">
+                        <i class="fa-solid fa-plus"></i> New Custom @Command
+                    </button>
+                </div>
+
+                <div class="command-grid" id="command-grid">
+                    <!-- Populated dynamically via app.js -->
+                </div>
+            </section>
+
+            <!-- TAB 4: HISTORY & LOGS -->
+            <section class="tab-pane hidden" id="pane-history">
+                <div class="card">
+                    <div class="card-header">
+                        <h3><i class="fa-solid fa-clock-rotate-left"></i> Transformation History</h3>
+                        <div class="history-controls">
+                            <input type="text" id="history-search" placeholder="Search past transformations..." class="input-search">
+                            <button class="btn btn-outline" id="btn-clear-history"><i class="fa-solid fa-trash"></i> Clear</button>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="history-list" id="history-list">
+                            <!-- Populated dynamically -->
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 5: GEMINI API & SETTINGS -->
+            <section class="tab-pane hidden" id="pane-settings">
+                <div class="card settings-card">
+                    <div class="card-header">
+                        <h3><i class="fa-solid fa-key text-amber"></i> Google Gemini API Setup (100% Free)</h3>
+                        <p>Typi AI uses Google Gemini's free tier for high-speed writing assistance.</p>
+                    </div>
+                    <div class="card-body">
+                        <div class="guide-box">
+                            <h4><i class="fa-solid fa-circle-info"></i> How to get your FREE Gemini API key in 1 minute:</h4>
+                            <ol>
+                                <li>Go to <a href="https://aistudio.google.com/" target="_blank" class="link">Google AI Studio (aistudio.google.com) <i class="fa-solid fa-up-right-from-square"></i></a>.</li>
+                                <li>Sign in with your Google account.</li>
+                                <li>Click <strong>"Get API Key"</strong> -> <strong>"Create API key"</strong>.</li>
+                                <li>Copy the generated key and paste it below!</li>
+                            </ol>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="gemini-api-key">Gemini API Key</label>
+                            <div class="input-group">
+                                <input type="password" id="gemini-api-key" placeholder="AIzaSy..." class="input-text">
+                                <button class="btn btn-outline" id="btn-toggle-key-visibility"><i class="fa-solid fa-eye"></i></button>
+                                <button class="btn btn-primary" id="btn-save-api-key"><i class="fa-solid fa-check"></i> Save Key</button>
+                            </div>
+                            <span class="help-text">Key is saved securely in your local browser storage.</span>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="gemini-model-select">Gemini AI Model</label>
+                            <select id="gemini-model-select" class="input-select">
+                                <option value="gemini-1.5-flash" selected>gemini-1.5-flash (Recommended - Ultra Fast & Free)</option>
+                                <option value="gemini-1.5-pro">gemini-1.5-pro (High Reasoning)</option>
+                                <option value="gemini-2.0-flash-exp">gemini-2.0-flash (Next-Gen Flash)</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Offline Fallback Engine</label>
+                            <div class="checkbox-group">
+                                <input type="checkbox" id="toggle-offline-fallback" checked>
+                                <label for="toggle-offline-fallback">Enable built-in offline smart heuristics if API key is empty or offline.</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 6: WINDOWS DESKTOP APP GUIDE -->
+            <section class="tab-pane hidden" id="pane-desktop">
+                <div class="card desktop-card">
+                    <div class="card-header">
+                        <h3><i class="fa-brands fa-windows text-indigo"></i> Run Typi AI & Grammarly across ALL Windows Apps</h3>
+                        <p>Transform text in WhatsApp, Chrome, Gmail, Slack, Notepad, Word, or any desktop text field!</p>
+                    </div>
+                    <div class="card-body">
+                        <div class="desktop-steps">
+                            <div class="step-card">
+                                <div class="step-num">1</div>
+                                <div class="step-content">
+                                    <h4>Download Desktop Service File</h4>
+                                    <p>We created a background script <code>desktop_app.py</code> that runs in your system tray and listens for <code>@commands</code> globally.</p>
+                                </div>
+                            </div>
+                            <div class="step-card">
+                                <div class="step-num">2</div>
+                                <div class="step-content">
+                                    <h4>Run Python Script or Compile Executable</h4>
+                                    <p>Run via terminal: <code>python desktop_app.py</code> or compile into <code>TypiAI-Setup.exe</code> with PyInstaller!</p>
+                                </div>
+                            </div>
+                            <div class="step-card">
+                                <div class="step-num">3</div>
+                                <div class="step-content">
+                                    <h4>Start Typing Anywhere!</h4>
+                                    <p>Open Notepad, WhatsApp, or Chrome. Type <code>i has finished @fix</code> or <code>my text @pro</code> and watch it replace instantly!</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="code-box">
+                            <div class="code-header">
+                                <span>Command to launch Windows Desktop Service</span>
+                                <button class="btn-copy" id="btn-copy-code"><i class="fa-regular fa-copy"></i> Copy</button>
+                            </div>
+                            <pre><code>python desktop_app.py</code></pre>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Modal for Custom Command Creation -->
+    <div class="modal-overlay hidden" id="custom-cmd-modal">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 id="modal-title">Create Custom @Command</h3>
+                <button class="btn-close" id="btn-close-modal"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="modal-cmd-name">Command Trigger (Starts with @)</label>
+                    <input type="text" id="modal-cmd-name" placeholder="@pro" class="input-text">
+                </div>
+                <div class="form-group">
+                    <label for="modal-cmd-desc">Short Description</label>
+                    <input type="text" id="modal-cmd-desc" placeholder="Professional & Authoritative tone" class="input-text">
+                </div>
+                <div class="form-group">
+                    <label for="modal-cmd-prompt">AI Prompt Template</label>
+                    <textarea id="modal-cmd-prompt" placeholder="Rewrite this text to sound professional, concise, and authoritative. Return only the revised text." rows="4"></textarea>
+                    <span class="help-text">Use <code>{text}</code> placeholder or leave empty for auto-injection.</span>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-outline" id="btn-cancel-modal">Cancel</button>
+                <button class="btn btn-primary" id="btn-save-custom-cmd"><i class="fa-solid fa-save"></i> Save Command</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript -->
+    <script src="app.js"></script>
+</body>
+</html>

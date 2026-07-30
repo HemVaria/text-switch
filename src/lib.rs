@@ -1,9 +1,12 @@
+pub mod ai;
+pub mod activity;
 pub mod config;
 pub mod editor;
 pub mod expander;
 pub mod hook;
 pub mod matcher;
 pub mod single_instance;
+pub mod template;
 
 use std::fs;
 use std::path::PathBuf;

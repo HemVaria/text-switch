@@ -1,8 +1,11 @@
+use crate::activity::{self, SharedActivity};
 use crate::config::{ActivationKey, Config};
 use crate::expander;
 use crate::matcher::Matcher;
+use crate::template;
 use rdev::{grab, simulate, Event, EventType, Key};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -10,13 +13,71 @@ use std::time::Duration;
 
 /// Buffer cap: generous upper bound on trigger length. Exact-equality matching
 /// means a large cap never causes false matches; this only bounds memory.
-const BUFFER_CAP: usize = 100;
+const BUFFER_CAP: usize = 2000;
 const RELEASE_SETTLE_DELAY: Duration = Duration::from_millis(25);
 const REPLAY_KEY_DELAY: Duration = Duration::from_millis(2);
 
 /// True while the expander is replaying simulated keystrokes, so the hook
 /// ignores its own synthetic input.
 static EXPANDING: AtomicBool = AtomicBool::new(false);
+/// An AI request is waiting for a response. Any typing while it is pending
+/// cancels the replacement, preventing delayed text from deleting new input.
+static AI_PROCESSING: AtomicBool = AtomicBool::new(false);
+static AI_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+const MAX_SESSION_TURNS: usize = 4;
+const MAX_SESSION_CHARS: usize = 6_000;
+
+#[derive(Default)]
+struct SessionStore {
+    turns: HashMap<usize, Vec<(String, String)>>,
+}
+
+impl SessionStore {
+    fn context_for(&self, window: usize) -> Vec<(String, String)> {
+        let Some(turns) = self.turns.get(&window) else {
+            return Vec::new();
+        };
+
+        let mut kept = Vec::new();
+        let mut characters = 0;
+        for turn in turns.iter().rev() {
+            let turn_len = turn.0.chars().count() + turn.1.chars().count();
+            if !kept.is_empty() && characters + turn_len > MAX_SESSION_CHARS {
+                break;
+            }
+            characters += turn_len;
+            kept.push(turn.clone());
+        }
+        kept.reverse();
+        kept
+    }
+
+    fn record(&mut self, window: usize, input: String, output: String) {
+        let turns = self.turns.entry(window).or_default();
+        turns.push((input, output));
+        if turns.len() > MAX_SESSION_TURNS {
+            let excess = turns.len() - MAX_SESSION_TURNS;
+            turns.drain(0..excess);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn active_window_id() -> usize {
+    use std::ffi::c_void;
+
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> *mut c_void;
+    }
+
+    unsafe { GetForegroundWindow() as usize }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn active_window_id() -> usize {
+    0
+}
 
 #[derive(Default, Clone, Copy)]
 struct ModifierState {
@@ -65,9 +126,6 @@ impl ModifierState {
             || (key != Key::MetaRight && self.meta_right)
     }
 
-    fn shift_excluding(self, key: Key) -> bool {
-        (key != Key::ShiftLeft && self.shift_left) || (key != Key::ShiftRight && self.shift_right)
-    }
 }
 
 /// Shared, hot-reloadable configuration.
@@ -100,7 +158,7 @@ fn custom_key_matches(name: &str, key: Key) -> bool {
     let stored = normalize_key_name(name);
     stored == normalize_key_name(&format!("{:?}", key))
         || modifier_alias_matches(&stored, key)
-        || key_to_char(key).is_some_and(|c| stored == c.to_string())
+        || key_to_char(key, ModifierState::default()).is_some_and(|c| stored == c.to_string())
 }
 
 fn modifier_alias_matches(stored: &str, key: Key) -> bool {
@@ -154,46 +212,13 @@ fn paste_modifier_for_activation(a: &ActivationKey) -> Key {
     }
 }
 
-fn is_letter_key(key: Key) -> bool {
-    matches!(
-        key,
-        Key::KeyA
-            | Key::KeyB
-            | Key::KeyC
-            | Key::KeyD
-            | Key::KeyE
-            | Key::KeyF
-            | Key::KeyG
-            | Key::KeyH
-            | Key::KeyI
-            | Key::KeyJ
-            | Key::KeyK
-            | Key::KeyL
-            | Key::KeyM
-            | Key::KeyN
-            | Key::KeyO
-            | Key::KeyP
-            | Key::KeyQ
-            | Key::KeyR
-            | Key::KeyS
-            | Key::KeyT
-            | Key::KeyU
-            | Key::KeyV
-            | Key::KeyW
-            | Key::KeyX
-            | Key::KeyY
-            | Key::KeyZ
-    )
-}
+
 
 fn trigger_char_for_key(key: Key, modifiers: ModifierState) -> Option<char> {
     if modifiers.shortcut_modifier_excluding(key) {
         return None;
     }
-    if modifiers.shift_excluding(key) && !is_letter_key(key) {
-        return None;
-    }
-    key_to_char(key)
+    key_to_char(key, modifiers)
 }
 
 fn replay_key(key: Key) {
@@ -208,47 +233,60 @@ fn replay_key(key: Key) {
     });
 }
 
-/// Map an `rdev::Key` to a lowercase trigger character.
-/// v1 supports lowercase ASCII letters and digits (see plan constraints).
-fn key_to_char(key: Key) -> Option<char> {
+fn key_to_char(key: Key, modifiers: ModifierState) -> Option<char> {
     use Key::*;
+    let is_shifted = modifiers.shift_left || modifiers.shift_right;
     Some(match key {
-        KeyA => 'a',
-        KeyB => 'b',
-        KeyC => 'c',
-        KeyD => 'd',
-        KeyE => 'e',
-        KeyF => 'f',
-        KeyG => 'g',
-        KeyH => 'h',
-        KeyI => 'i',
-        KeyJ => 'j',
-        KeyK => 'k',
-        KeyL => 'l',
-        KeyM => 'm',
-        KeyN => 'n',
-        KeyO => 'o',
-        KeyP => 'p',
-        KeyQ => 'q',
-        KeyR => 'r',
-        KeyS => 's',
-        KeyT => 't',
-        KeyU => 'u',
-        KeyV => 'v',
-        KeyW => 'w',
-        KeyX => 'x',
-        KeyY => 'y',
-        KeyZ => 'z',
-        Num0 => '0',
-        Num1 => '1',
-        Num2 => '2',
-        Num3 => '3',
-        Num4 => '4',
-        Num5 => '5',
-        Num6 => '6',
-        Num7 => '7',
-        Num8 => '8',
-        Num9 => '9',
+        KeyA => if is_shifted { 'A' } else { 'a' },
+        KeyB => if is_shifted { 'B' } else { 'b' },
+        KeyC => if is_shifted { 'C' } else { 'c' },
+        KeyD => if is_shifted { 'D' } else { 'd' },
+        KeyE => if is_shifted { 'E' } else { 'e' },
+        KeyF => if is_shifted { 'F' } else { 'f' },
+        KeyG => if is_shifted { 'G' } else { 'g' },
+        KeyH => if is_shifted { 'H' } else { 'h' },
+        KeyI => if is_shifted { 'I' } else { 'i' },
+        KeyJ => if is_shifted { 'J' } else { 'j' },
+        KeyK => if is_shifted { 'K' } else { 'k' },
+        KeyL => if is_shifted { 'L' } else { 'l' },
+        KeyM => if is_shifted { 'M' } else { 'm' },
+        KeyN => if is_shifted { 'N' } else { 'n' },
+        KeyO => if is_shifted { 'O' } else { 'o' },
+        KeyP => if is_shifted { 'P' } else { 'p' },
+        KeyQ => if is_shifted { 'Q' } else { 'q' },
+        KeyR => if is_shifted { 'R' } else { 'r' },
+        KeyS => if is_shifted { 'S' } else { 's' },
+        KeyT => if is_shifted { 'T' } else { 't' },
+        KeyU => if is_shifted { 'U' } else { 'u' },
+        KeyV => if is_shifted { 'V' } else { 'v' },
+        KeyW => if is_shifted { 'W' } else { 'w' },
+        KeyX => if is_shifted { 'X' } else { 'x' },
+        KeyY => if is_shifted { 'Y' } else { 'y' },
+        KeyZ => if is_shifted { 'Z' } else { 'z' },
+        Num0 => if is_shifted { ')' } else { '0' },
+        Num1 => if is_shifted { '!' } else { '1' },
+        Num2 => if is_shifted { '@' } else { '2' },
+        Num3 => if is_shifted { '#' } else { '3' },
+        Num4 => if is_shifted { '$' } else { '4' },
+        Num5 => if is_shifted { '%' } else { '5' },
+        Num6 => if is_shifted { '^' } else { '6' },
+        Num7 => if is_shifted { '&' } else { '7' },
+        Num8 => if is_shifted { '*' } else { '8' },
+        Num9 => if is_shifted { '(' } else { '9' },
+        Space => ' ',
+        Comma => if is_shifted { '<' } else { ',' },
+        Dot => if is_shifted { '>' } else { '.' },
+        Slash => if is_shifted { '?' } else { '/' },
+        SemiColon => if is_shifted { ':' } else { ';' },
+        Quote => if is_shifted { '"' } else { '\'' },
+        Minus => if is_shifted { '_' } else { '-' },
+        Equal => if is_shifted { '+' } else { '=' },
+        BackQuote => if is_shifted { '~' } else { '`' },
+        LeftBracket => if is_shifted { '{' } else { '[' },
+        RightBracket => if is_shifted { '}' } else { ']' },
+        BackSlash | IntlBackslash => if is_shifted { '|' } else { '\\' },
+        Return => '\n',
+        Tab => '\t',
         _ => return None,
     })
 }
@@ -256,7 +294,7 @@ fn key_to_char(key: Key) -> Option<char> {
 /// Install the global keyboard hook and run its message loop.
 /// This blocks the calling thread; run it on a dedicated thread.
 /// Exits the process if the hook cannot be installed (the app is useless without it).
-pub fn run(config: SharedConfig) {
+pub fn run(config: SharedConfig, activity: SharedActivity) {
     // `grab` requires an `Fn` callback, so we use a RefCell for interior
     // mutability of the matcher. The callback always runs on this one thread.
     let matcher = RefCell::new(Matcher::new(BUFFER_CAP));
@@ -264,10 +302,23 @@ pub fn run(config: SharedConfig) {
     let activation_down = RefCell::new(false);
     let activation_chorded = RefCell::new(false);
     let activation_passthrough_down = RefCell::new(true);
+    let sessions = Arc::new(Mutex::new(SessionStore::default()));
 
     let callback = move |event: Event| -> Option<Event> {
         // Pass synthetic keystrokes from the expander straight through.
         if EXPANDING.load(Ordering::SeqCst) {
+            return Some(event);
+        }
+
+        // A result is only safe to replace when the user has left the original
+        // text untouched. Let normal input through, but cancel the delayed
+        // replacement on the first non-modifier keypress.
+        if AI_PROCESSING.load(Ordering::SeqCst) {
+            if let EventType::KeyPress(key) = event.event_type {
+                if !is_modifier_key(key) {
+                    AI_CANCELLED.store(true, Ordering::SeqCst);
+                }
+            }
             return Some(event);
         }
 
@@ -319,7 +370,8 @@ pub fn run(config: SharedConfig) {
                     return activation_release_passthrough.then_some(event);
                 }
 
-                let matched = {
+                // 1. Check static match
+                let matched_static = {
                     let cfg = config.lock().unwrap();
                     let m = matcher.borrow();
                     m.check(&cfg.map).map(|trigger| {
@@ -327,15 +379,80 @@ pub fn run(config: SharedConfig) {
                         (trigger.chars().count(), text)
                     })
                 };
+
+                // 2. Check AI @ command match if no static match
+                let matched_ai = if matched_static.is_none() {
+                    let cfg = config.lock().unwrap();
+                    let m = matcher.borrow();
+                    m.check_ai_command(&cfg.custom_commands).map(|(target, cmd, trigger_len)| {
+                        (target, cmd, trigger_len, cfg.gemini_api_key.clone(), cfg.model.clone(), cfg.custom_commands.clone())
+                    })
+                } else {
+                    None
+                };
+
                 matcher.borrow_mut().reset();
 
-                if let Some((trigger_len, text)) = matched {
+                if let Some((trigger_len, text)) = matched_static {
                     let paste_modifier = paste_modifier_for_activation(&activation);
+                    let resolved = template::resolve(&text);
                     EXPANDING.store(true, Ordering::SeqCst);
                     thread::spawn(move || {
                         thread::sleep(RELEASE_SETTLE_DELAY);
-                        expander::expand(trigger_len, &text, paste_modifier);
+                        expander::expand(
+                            trigger_len,
+                            &resolved.text,
+                            paste_modifier,
+                            resolved.cursor_backtrack,
+                        );
                         EXPANDING.store(false, Ordering::SeqCst);
+                    });
+                } else if let Some((target_text, cmd, trigger_len, api_key, model, custom_cmds)) = matched_ai {
+                    let paste_modifier = paste_modifier_for_activation(&activation);
+                    let window = active_window_id();
+                    let context = sessions.lock().unwrap().context_for(window);
+                    let session_store = sessions.clone();
+                    let activity = activity.clone();
+                    AI_CANCELLED.store(false, Ordering::SeqCst);
+                    AI_PROCESSING.store(true, Ordering::SeqCst);
+                    activity::set_processing(&activity, &cmd, "Preparing AI request… press any key to cancel");
+                    thread::spawn(move || {
+                        thread::sleep(RELEASE_SETTLE_DELAY);
+                        activity::set_processing(&activity, &cmd, "Writing with Gemini… press any key to cancel");
+                        let (result_text, log_msg) = crate::ai::transform_with_context(
+                            &target_text,
+                            &cmd,
+                            &api_key,
+                            &model,
+                            &custom_cmds,
+                            &context,
+                        );
+                        AI_PROCESSING.store(false, Ordering::SeqCst);
+
+                        if AI_CANCELLED.load(Ordering::SeqCst) {
+                            activity::clear(&activity, "AI replacement cancelled because you kept typing.");
+                            return;
+                        }
+                        if active_window_id() != window {
+                            activity::clear(&activity, "AI result skipped because the active window changed.");
+                            return;
+                        }
+
+                        session_store.lock().unwrap().record(
+                            window,
+                            target_text,
+                            result_text.clone(),
+                        );
+                        activity::set_processing(&activity, &cmd, "Replacing text…");
+                        EXPANDING.store(true, Ordering::SeqCst);
+                        expander::expand(trigger_len, &result_text, paste_modifier, 0);
+                        EXPANDING.store(false, Ordering::SeqCst);
+                        let detail = if log_msg.contains("Offline Fallback") {
+                            "Done with offline fallback."
+                        } else {
+                            "AI replacement complete."
+                        };
+                        activity::clear(&activity, detail);
                     });
                 } else if !activation_release_passthrough {
                     replay_key(key);
@@ -361,9 +478,15 @@ pub fn run(config: SharedConfig) {
             }
 
             EventType::KeyPress(key) => {
-                match trigger_char_for_key(key, *modifiers.borrow()) {
-                    Some(c) => matcher.borrow_mut().push_char(c),
-                    None => matcher.borrow_mut().reset(),
+                // Modifier keys (Shift, Ctrl, Alt, Meta) must NOT reset the
+                // buffer — they are state keys, not character keys. Without
+                // this guard, pressing Shift to type '@' wipes everything
+                // the user typed before it.
+                if !is_modifier_key(key) {
+                    match trigger_char_for_key(key, *modifiers.borrow()) {
+                        Some(c) => matcher.borrow_mut().push_char(c),
+                        None => matcher.borrow_mut().reset(),
+                    }
                 }
                 Some(event)
             }
@@ -448,9 +571,15 @@ mod tests {
     }
 
     #[test]
-    fn shifted_letters_still_record_trigger_chars() {
+    fn shifted_letters_record_uppercase() {
         let mut modifiers = ModifierState::default();
         modifiers.set(Key::ShiftLeft, true);
+        assert_eq!(trigger_char_for_key(Key::KeyC, modifiers), Some('C'));
+    }
+
+    #[test]
+    fn unshifted_letters_record_lowercase() {
+        let modifiers = ModifierState::default();
         assert_eq!(trigger_char_for_key(Key::KeyC, modifiers), Some('c'));
     }
 
@@ -462,10 +591,47 @@ mod tests {
     }
 
     #[test]
-    fn shifted_digits_do_not_record_as_digits() {
+    fn shifted_digit_2_produces_at_symbol() {
         let mut modifiers = ModifierState::default();
         modifiers.set(Key::ShiftLeft, true);
-        assert_eq!(trigger_char_for_key(Key::Num1, modifiers), None);
+        assert_eq!(trigger_char_for_key(Key::Num2, modifiers), Some('@'));
+    }
+
+    #[test]
+    fn shifted_digit_1_produces_exclamation() {
+        let mut modifiers = ModifierState::default();
+        modifiers.set(Key::ShiftLeft, true);
+        assert_eq!(trigger_char_for_key(Key::Num1, modifiers), Some('!'));
+    }
+
+    #[test]
+    fn additional_programming_symbols_are_preserved() {
+        let mut shifted = ModifierState::default();
+        shifted.set(Key::ShiftLeft, true);
+        assert_eq!(trigger_char_for_key(Key::LeftBracket, shifted), Some('{'));
+        assert_eq!(trigger_char_for_key(Key::BackQuote, shifted), Some('~'));
+        assert_eq!(
+            trigger_char_for_key(Key::BackSlash, ModifierState::default()),
+            Some('\\')
+        );
+        assert_eq!(
+            trigger_char_for_key(Key::Return, ModifierState::default()),
+            Some('\n')
+        );
+    }
+
+    #[test]
+    fn sessions_keep_the_latest_four_turns_per_window() {
+        let mut sessions = SessionStore::default();
+        for index in 0..5 {
+            sessions.record(42, format!("input-{index}"), format!("output-{index}"));
+        }
+
+        let context = sessions.context_for(42);
+        assert_eq!(context.len(), 4);
+        assert_eq!(context.first().unwrap().0, "input-1");
+        assert_eq!(context.last().unwrap().1, "output-4");
+        assert!(sessions.context_for(7).is_empty());
     }
 
     #[test]

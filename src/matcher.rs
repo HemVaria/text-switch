@@ -39,14 +39,54 @@ impl Matcher {
         self.buffer.clear();
     }
 
-    /// If the current buffer exactly equals a known trigger, return that
-    /// trigger string; otherwise None.
+    /// If the current buffer exactly equals a known trigger (case-insensitive
+    /// for letters), return that trigger string; otherwise None.
     pub fn check(&self, map: &HashMap<String, String>) -> Option<String> {
+        // Fast path: exact match (handles lowercase-only triggers typed lowercase).
         if map.contains_key(&self.buffer) {
-            Some(self.buffer.clone())
+            return Some(self.buffer.clone());
+        }
+        // Case-insensitive fallback: user may have typed with Shift held.
+        let lower = self.buffer.to_lowercase();
+        if map.contains_key(&lower) {
+            Some(lower)
         } else {
             None
         }
+    }
+
+    pub fn buffer(&self) -> &str {
+        &self.buffer
+    }
+
+    /// Check if the buffer ends with an @command trigger (e.g. "i has completed the task @fix").
+    /// Returns Some((target_text, command_trigger, full_trigger_len)).
+    pub fn check_ai_command(
+        &self,
+        custom_commands: &HashMap<String, String>,
+    ) -> Option<(String, String, usize)> {
+        let trimmed = self.buffer.trim_end();
+        if trimmed.is_empty() {
+            return None;
+        }
+
+        let mut words = trimmed.split_whitespace();
+        let last_word = words.next_back()?;
+
+        if !last_word.starts_with('@') {
+            return None;
+        }
+
+        let lower_cmd = last_word.to_lowercase();
+        let default_prompts = crate::ai::get_default_prompts();
+
+        if default_prompts.contains_key(lower_cmd.as_str()) || custom_commands.contains_key(&lower_cmd) {
+            let target_text = trimmed[..trimmed.len() - last_word.len()].trim().to_string();
+            let trigger_len = self.buffer.chars().count();
+            return Some((target_text, lower_cmd, trigger_len));
+        }
+
+        None
     }
 }
 

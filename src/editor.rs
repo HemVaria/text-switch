@@ -2,6 +2,7 @@ use crate::config::{
     entries_to_config, entries_to_toml, parse_file, ActivationKey, CaptureResult, Config,
     MatchEntry, Theme,
 };
+use crate::activity::SharedActivity;
 use eframe::egui;
 use egui::{Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 use std::path::PathBuf;
@@ -776,6 +777,7 @@ fn apply_theme(ctx: &egui::Context, p: &Palette) {
 /// hide-to-tray / quit signalling.
 pub struct EditorApp {
     entries: Vec<MatchEntry>,
+    commands: Vec<crate::config::CommandEntry>,
     entry_births: Vec<Instant>,
     entry_ids: Vec<u64>,
     next_entry_id: u64,
@@ -783,39 +785,38 @@ pub struct EditorApp {
     activation: ActivationKey,
     activation_anim_started: Instant,
     theme: Theme,
+    pub gemini_api_key: String,
+    pub model: String,
     selected: Option<usize>,
     sidebar_open: bool,
     shared: Arc<Mutex<Config>>,
-    // Custom-key capture popup state: `capturing` shows the modal; `captured`
-    // holds the key once pressed (None while still waiting for a key).
+    activity: SharedActivity,
     capturing: bool,
     captured: Option<ActivationKey>,
     capture_prev_keys: [bool; 256],
     path: PathBuf,
     status: String,
     quitting: Arc<AtomicBool>,
-    // Tray icon must stay alive for the program's lifetime.
     _tray: TrayIcon,
 }
 
 impl EditorApp {
-    /// Build the app: load entries from `path`, create the tray icon, and spawn
-    /// a thread that turns tray-menu clicks into viewport commands (show / quit).
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         shared: Arc<Mutex<Config>>,
+        activity: SharedActivity,
         path: PathBuf,
         initial_text: &str,
     ) -> Self {
         let fd = parse_file(initial_text).unwrap_or_default();
-        let (activation, theme, entries) = (fd.activation, fd.theme, fd.entries);
+        let (activation, theme, gemini_api_key, model, entries, commands) =
+            (fd.activation, fd.theme, fd.gemini_api_key, fd.model, fd.entries, fd.commands);
         let entry_count = entries.len();
         let now = Instant::now();
         let settled = now.checked_sub(ROW_ANIM).unwrap_or(now);
 
         apply_theme(&cc.egui_ctx, &Palette::for_theme(theme));
 
-        // --- tray icon + menu ---
         let menu = Menu::new();
         let open = MenuItem::new("Open editor", true, None);
         let quit = MenuItem::new("Quit", true, None);
@@ -833,8 +834,6 @@ impl EditorApp {
 
         let quitting = Arc::new(AtomicBool::new(false));
 
-        // Menu-event thread: wakes the (possibly hidden) window via the egui
-        // context, which can send viewport commands from any thread.
         let ctx = cc.egui_ctx.clone();
         let quitting_thread = quitting.clone();
         std::thread::spawn(move || {
@@ -852,6 +851,7 @@ impl EditorApp {
 
         Self {
             entries,
+            commands,
             entry_births: vec![settled; entry_count],
             entry_ids: (0..entry_count as u64).collect(),
             next_entry_id: entry_count as u64,
@@ -859,9 +859,12 @@ impl EditorApp {
             activation,
             activation_anim_started: settled,
             theme,
+            gemini_api_key,
+            model,
             selected: None,
             sidebar_open: true,
             shared,
+            activity,
             capturing: false,
             captured: None,
             capture_prev_keys: current_windows_key_state(),
@@ -874,7 +877,14 @@ impl EditorApp {
 
     /// Write entries + settings to disk and update the live engine config.
     fn save(&mut self) {
-        let text = entries_to_toml(&self.activation, self.theme, &self.entries);
+        let text = entries_to_toml(
+            &self.activation,
+            self.theme,
+            &self.gemini_api_key,
+            &self.model,
+            &self.entries,
+            &self.commands,
+        );
         match std::fs::write(&self.path, &text) {
             Ok(()) => {
                 self.sync_shared_config();
@@ -885,9 +895,11 @@ impl EditorApp {
     }
 
     fn sync_shared_config(&self) {
-        let mut cfg = entries_to_config(&self.entries);
+        let mut cfg = entries_to_config(&self.entries, &self.commands);
         cfg.activation = self.activation.clone();
         cfg.theme = self.theme;
+        cfg.gemini_api_key = self.gemini_api_key.clone();
+        cfg.model = self.model.clone();
         *self.shared.lock().unwrap() = cfg;
     }
 
@@ -1207,6 +1219,12 @@ impl eframe::App for EditorApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let p = Palette::for_theme(self.theme);
         apply_input_cursor_style(ui, &p);
+        let activity = self.activity.lock().unwrap().clone();
+        if activity.processing {
+            // Keep the compact status indicator alive even when nothing else in
+            // the editor is animating.
+            ui.ctx().request_repaint_after(Duration::from_millis(80));
+        }
 
         self.capture_popup(ui, &p);
         let rows_animating = self
@@ -1474,6 +1492,15 @@ impl eframe::App for EditorApp {
                                         );
                                         let replacement_changed = replacement_output.changed();
 
+                                        ui.add_space(7.0);
+                                        ui.label(
+                                            RichText::new(
+                                                "Dynamic values: {date}, {time}, {clipboard}, {cursor}",
+                                            )
+                                            .size(12.0)
+                                            .color(p.muted),
+                                        );
+
                                         if trigger_changed || replacement_changed {
                                             self.sync_shared_config();
                                             self.status = "Unsaved".to_string();
@@ -1570,7 +1597,11 @@ impl eframe::App for EditorApp {
                                     self.save();
                                 }
 
-                                let status_text = if self.status.is_empty() {
+                                let status_text = if activity.processing {
+                                    format!("{} · {}", activity.command, activity.detail)
+                                } else if !activity.detail.is_empty() {
+                                    activity.detail.clone()
+                                } else if self.status.is_empty() {
                                     if self.selected.is_some() {
                                         "Saved".to_string()
                                     } else {
@@ -1579,7 +1610,9 @@ impl eframe::App for EditorApp {
                                 } else {
                                     self.status.clone()
                                 };
-                                let status_color = if status_text == "Unsaved" {
+                                let status_color = if activity.processing {
+                                    p.warning
+                                } else if status_text == "Unsaved" {
                                     p.warning
                                 } else if self.selected.is_some() || status_text == "Saved" {
                                     p.success
@@ -1591,9 +1624,46 @@ impl eframe::App for EditorApp {
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         self.activation_picker(ui, &p);
-                                        ui.add_space(10.0);
+                                        ui.add_space(8.0);
                                         ui.label(eyebrow("Expand", p.muted, 10.0));
-                                        ui.add_space(14.0);
+                                        ui.add_space(10.0);
+
+                                        if ui.add(p.outline_pill("Test API", p.text).min_size(Vec2::new(0.0, 30.0))).clicked() {
+                                            let (res, log) = crate::ai::transform("i has completed the task", "@fix", &self.gemini_api_key, &self.model, &std::collections::HashMap::new());
+                                            self.status = format!("Test Result: {res} | Log: {log}");
+                                        }
+                                        ui.add_space(6.0);
+
+                                        if ui.add(p.outline_pill("List Models", p.text).min_size(Vec2::new(0.0, 30.0))).clicked() {
+                                            self.status = crate::ai::fetch_available_models(&self.gemini_api_key);
+                                        }
+                                        ui.add_space(8.0);
+
+                                        let model_edit = ui.add_sized(
+                                            [110.0, 30.0],
+                                            egui::TextEdit::singleline(&mut self.model)
+                                                .hint_text("gemini-1.5-flash"),
+                                        );
+                                        if model_edit.changed() {
+                                            self.sync_shared_config();
+                                            self.status = "Unsaved".to_string();
+                                        }
+                                        ui.label(eyebrow("Model", p.muted, 10.0));
+                                        ui.add_space(10.0);
+
+                                        let api_key_edit = ui.add_sized(
+                                            [130.0, 30.0],
+                                            egui::TextEdit::singleline(&mut self.gemini_api_key)
+                                                .password(true)
+                                                .hint_text("Gemini API Key"),
+                                        );
+                                        if api_key_edit.changed() {
+                                            self.sync_shared_config();
+                                            self.status = "Unsaved".to_string();
+                                        }
+                                        ui.label(eyebrow("Gemini Key", p.muted, 10.0));
+                                        ui.add_space(10.0);
+
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(status_text)
@@ -1602,15 +1672,19 @@ impl eframe::App for EditorApp {
                                             )
                                             .truncate(),
                                         );
-                                        let (dot_rect, _) = ui.allocate_exact_size(
-                                            Vec2::splat(7.0),
-                                            egui::Sense::hover(),
-                                        );
-                                        ui.painter().circle_filled(
-                                            dot_rect.center(),
-                                            3.5,
-                                            status_color,
-                                        );
+                                        if activity.processing {
+                                            ui.add(egui::Spinner::new().size(13.0).color(status_color));
+                                        } else {
+                                            let (dot_rect, _) = ui.allocate_exact_size(
+                                                Vec2::splat(7.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            ui.painter().circle_filled(
+                                                dot_rect.center(),
+                                                3.5,
+                                                status_color,
+                                            );
+                                        }
 
                                     },
                                 );
